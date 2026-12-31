@@ -25,7 +25,7 @@ class ItemApiTests(APITestCase):
 
     def test_create_item_logged_in(self):
         login = self.client.post('/api/auth/login/', {
-            'username': 'owner',
+            'email': 'owner@example.com',
             'password': 'strong-pass-123',
         }, format='json')
         self.client.credentials(
