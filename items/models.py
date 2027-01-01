@@ -1,9 +1,11 @@
 import uuid
+from zoneinfo import ZoneInfo
 
 from django.conf import settings
 from django.db import models, transaction
 from django.db.models.signals import post_delete
 from django.dispatch import receiver
+from django.utils import timezone
 
 
 class Category(models.Model):
@@ -42,8 +44,20 @@ class Item(models.Model):
         return self.title
 
 
+# Borrowing dates are days in Nepal, while the server itself runs on UTC.
+NEPAL = ZoneInfo('Asia/Kathmandu')
+
+
+def today_in_nepal():
+    return timezone.localdate(timezone=NEPAL)
+
+
 class ItemRequest(models.Model):
-    """Someone asking the owner for an item."""
+    """Someone asking the owner for an item.
+
+    Only requests to borrow have dates. An accepted one stays accepted while
+    the item is lent out, and is completed when the item comes back.
+    """
 
     STATUSES = [('pending', 'Pending'), ('accepted', 'Accepted'),
                 ('rejected', 'Rejected'), ('cancelled', 'Cancelled'),
@@ -55,6 +69,10 @@ class ItemRequest(models.Model):
                                   related_name='item_requests')
     message = models.CharField(max_length=500, blank=True, default='')
     status = models.CharField(max_length=10, choices=STATUSES, default='pending')
+    start_date = models.DateField(blank=True, null=True)
+    return_date = models.DateField(blank=True, null=True)
+    handed_over_at = models.DateTimeField(blank=True, null=True)
+    returned_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -71,6 +89,18 @@ class ItemRequest(models.Model):
                 name='one_accepted_request_per_item',
             ),
         ]
+
+    @property
+    def is_lent_out(self) -> bool:
+        return self.handed_over_at is not None and self.returned_at is None
+
+    @property
+    def is_late(self) -> bool:
+        return (
+            self.is_lent_out
+            and self.return_date is not None
+            and self.return_date < today_in_nepal()
+        )
 
     def __str__(self):
         return f'Request {self.pk} for item {self.item_id} ({self.status})'

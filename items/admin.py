@@ -22,7 +22,10 @@ class ItemAdmin(admin.ModelAdmin):
 class ItemRequestAdmin(admin.ModelAdmin):
     """Read only: the app keeps the item's status in step, the admin would not."""
 
-    list_display = ('item', 'requester', 'status', 'created_at')
+    list_display = (
+        'item', 'requester', 'status', 'start_date', 'return_date',
+        'handed_over_at', 'returned_at', 'created_at',
+    )
     list_filter = ('status',)
     search_fields = ('item__title', 'requester__email')
 

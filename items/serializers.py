@@ -94,7 +94,11 @@ class ItemRequestSerializer(serializers.ModelSerializer):
 
     class Meta:
         model = ItemRequest
-        fields = ['id', 'item', 'requester', 'requester_name', 'message', 'status', 'created_at']
+        fields = [
+            'id', 'item', 'requester', 'requester_name', 'message', 'status',
+            'start_date', 'return_date', 'handed_over_at', 'returned_at',
+            'is_late', 'created_at',
+        ]
         read_only_fields = fields
 
     def get_requester_name(self, obj) -> str:
@@ -105,6 +109,14 @@ class ItemRequestCreateSerializer(serializers.Serializer):
     item = serializers.PrimaryKeyRelatedField(queryset=Item.objects.all())
     message = serializers.CharField(
         required=False, allow_blank=True, default='', max_length=500,
+    )
+    start_date = serializers.DateField(
+        required=False, allow_null=True, default=None,
+        help_text='Needed to borrow an item, not allowed otherwise.',
+    )
+    return_date = serializers.DateField(
+        required=False, allow_null=True, default=None,
+        help_text='Needed to borrow an item, not allowed otherwise.',
     )
 
 

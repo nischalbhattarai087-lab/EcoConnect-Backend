@@ -18,9 +18,12 @@ from .request_rules import (
     cancel_request,
     check_item_delete,
     check_item_status_change,
+    check_listing_type_change,
     create_request,
+    hand_over_item,
     lock_item,
     reject_request,
+    return_item,
 )
 from .serializers import (
     CategorySerializer,
@@ -75,10 +78,9 @@ class ItemViewSet(viewsets.ModelViewSet):
         return super().update(request, *args, **kwargs)
 
     def perform_update(self, serializer):
-        check_item_status_change(
-            serializer.instance,
-            serializer.validated_data.get('status', serializer.instance.status),
-        )
+        item, changes = serializer.instance, serializer.validated_data
+        check_listing_type_change(item, changes.get('listing_type', item.listing_type))
+        check_item_status_change(item, changes.get('status', item.status))
         serializer.save()
 
     @transaction.atomic
@@ -154,8 +156,10 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     def create(self, request):
         data = ItemRequestCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
+        values = data.validated_data
         item_request = create_request(
-            request.user, data.validated_data['item'].pk, data.validated_data['message']
+            request.user, values['item'].pk, values['message'],
+            start_date=values['start_date'], return_date=values['return_date'],
         )
         return self._answer(item_request, status.HTTP_201_CREATED)
 
@@ -191,6 +195,16 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['post'])
     def cancel(self, request, pk=None):
         return self._answer(cancel_request(request.user, self.get_object().pk))
+
+    @extend_schema(summary='Mark a borrowed item as handed over', request=None)
+    @action(detail=True, methods=['post'])
+    def handover(self, request, pk=None):
+        return self._answer(hand_over_item(request.user, self.get_object().pk))
+
+    @extend_schema(summary='Mark a borrowed item as returned', request=None)
+    @action(detail=True, methods=['post'])
+    def returned(self, request, pk=None):
+        return self._answer(return_item(request.user, self.get_object().pk))
 
     def _list(self, queryset):
         params = ItemRequestFilterSerializer(data=self.request.query_params)
