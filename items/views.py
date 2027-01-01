@@ -20,6 +20,7 @@ from .request_rules import (
     check_item_status_change,
     check_listing_type_change,
     create_request,
+    exchange_items,
     hand_over_item,
     lock_item,
     reject_request,
@@ -144,8 +145,11 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
         user = self.request.user
         return (
             ItemRequest.objects.filter(Q(requester=user) | Q(item__owner=user))
-            .select_related('requester', 'item__owner', 'item__category')
-            .prefetch_related('item__images')
+            .select_related(
+                'requester', 'item__owner', 'item__category',
+                'offered_item__owner', 'offered_item__category',
+            )
+            .prefetch_related('item__images', 'offered_item__images')
         )
 
     @extend_schema(
@@ -157,9 +161,11 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
         data = ItemRequestCreateSerializer(data=request.data)
         data.is_valid(raise_exception=True)
         values = data.validated_data
+        offered = values['offered_item']
         item_request = create_request(
             request.user, values['item'].pk, values['message'],
             start_date=values['start_date'], return_date=values['return_date'],
+            offered_item_id=offered.pk if offered else None,
         )
         return self._answer(item_request, status.HTTP_201_CREATED)
 
@@ -205,6 +211,11 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['post'])
     def returned(self, request, pk=None):
         return self._answer(return_item(request.user, self.get_object().pk))
+
+    @extend_schema(summary='Mark two items as exchanged', request=None)
+    @action(detail=True, methods=['post'])
+    def exchanged(self, request, pk=None):
+        return self._answer(exchange_items(request.user, self.get_object().pk))
 
     def _list(self, queryset):
         params = ItemRequestFilterSerializer(data=self.request.query_params)

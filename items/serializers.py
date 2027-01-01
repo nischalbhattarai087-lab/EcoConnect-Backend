@@ -90,12 +90,14 @@ class ItemSerializer(serializers.ModelSerializer):
 @extend_schema_serializer(component_name='RequestForItem')
 class ItemRequestSerializer(serializers.ModelSerializer):
     item = ItemSerializer(read_only=True)
+    offered_item = ItemSerializer(read_only=True, allow_null=True)
     requester_name = serializers.SerializerMethodField()
 
     class Meta:
         model = ItemRequest
         fields = [
-            'id', 'item', 'requester', 'requester_name', 'message', 'status',
+            'id', 'item', 'offered_item', 'requester', 'requester_name',
+            'message', 'status',
             'start_date', 'return_date', 'handed_over_at', 'returned_at',
             'is_late', 'created_at',
         ]
@@ -107,6 +109,10 @@ class ItemRequestSerializer(serializers.ModelSerializer):
 
 class ItemRequestCreateSerializer(serializers.Serializer):
     item = serializers.PrimaryKeyRelatedField(queryset=Item.objects.all())
+    offered_item = serializers.PrimaryKeyRelatedField(
+        queryset=Item.objects.all(), required=False, allow_null=True, default=None,
+        help_text="The requester's own item. Needed to exchange, not allowed otherwise.",
+    )
     message = serializers.CharField(
         required=False, allow_blank=True, default='', max_length=500,
     )

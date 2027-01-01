@@ -57,6 +57,9 @@ class ItemRequest(models.Model):
 
     Only requests to borrow have dates. An accepted one stays accepted while
     the item is lent out, and is completed when the item comes back.
+
+    Only requests to exchange have an offered item, which belongs to the
+    requester.
     """
 
     STATUSES = [('pending', 'Pending'), ('accepted', 'Accepted'),
@@ -67,6 +70,8 @@ class ItemRequest(models.Model):
     item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='requests')
     requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
                                   related_name='item_requests')
+    offered_item = models.ForeignKey(Item, on_delete=models.SET_NULL, blank=True, null=True,
+                                     related_name='offers')
     message = models.CharField(max_length=500, blank=True, default='')
     status = models.CharField(max_length=10, choices=STATUSES, default='pending')
     start_date = models.DateField(blank=True, null=True)
