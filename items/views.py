@@ -1,6 +1,6 @@
 from django.db import transaction
 from django.shortcuts import get_object_or_404
-from drf_spectacular.utils import extend_schema
+from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status, viewsets
 from rest_framework.decorators import action
 from rest_framework.exceptions import ValidationError
@@ -8,6 +8,7 @@ from rest_framework.parsers import MultiPartParser
 from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnly
 from rest_framework.response import Response
 
+from .filters import ItemFilterSerializer, ItemPagination, filter_items
 from .images import MAX_IMAGES_PER_ITEM, clean_photo
 from .models import Category, Item, ItemImage
 from .permissions import IsOwnerOrReadOnly
@@ -26,6 +27,10 @@ class CategoryViewSet(viewsets.ReadOnlyModelViewSet):
 
 
 @extend_schema(tags=['Items'])
+@extend_schema_view(list=extend_schema(
+    summary='Search and filter the public feed',
+    parameters=[ItemFilterSerializer],
+))
 class ItemViewSet(viewsets.ModelViewSet):
     queryset = (
         Item.objects.select_related('owner', 'category')
@@ -34,12 +39,15 @@ class ItemViewSet(viewsets.ModelViewSet):
     )
     serializer_class = ItemSerializer
     permission_classes = [IsAuthenticatedOrReadOnly, IsOwnerOrReadOnly]
+    pagination_class = ItemPagination
 
     def get_queryset(self):
         queryset = super().get_queryset()
         if self.action == 'list':
             # Finished items stay in My Listings but leave the public feed.
-            return queryset.exclude(status='completed')
+            return filter_items(
+                queryset.exclude(status='completed'), self.request.query_params
+            )
         return queryset
 
     def perform_create(self, serializer):
@@ -47,7 +55,7 @@ class ItemViewSet(viewsets.ModelViewSet):
 
     @extend_schema(summary="List the logged-in user's own items",
                    responses=ItemSerializer(many=True))
-    @action(detail=False, permission_classes=[IsAuthenticated])
+    @action(detail=False, permission_classes=[IsAuthenticated], pagination_class=None)
     def mine(self, request):
         items = self.get_queryset().filter(owner=request.user)
         return Response(self.get_serializer(items, many=True).data)

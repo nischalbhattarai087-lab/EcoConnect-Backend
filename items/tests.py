@@ -85,7 +85,7 @@ class ItemApiTests(ItemTestCase):
         self.make_item(owner=self.other)
         response = self.client.get(self.items_url)
         self.assertEqual(
-            {item['owner_name'] for item in response.data},
+            {item['owner_name'] for item in response.data['results']},
             {'Asha', 'EcoConnect user'},
         )
         self.assertNotContains(response, '@example.com')
@@ -172,7 +172,68 @@ class ItemApiTests(ItemTestCase):
         mine = self.client.get(f'{self.items_url}mine/')
         self.assertEqual([item['id'] for item in mine.data], [done.id])
         feed = self.client.get(self.items_url)
-        self.assertNotIn(done.id, [item['id'] for item in feed.data])
+        self.assertNotIn(done.id, [item['id'] for item in feed.data['results']])
+
+
+class ItemSearchTests(ItemTestCase):
+    def titles(self, **params):
+        response = self.client.get(self.items_url, params)
+        self.assertEqual(response.status_code, 200, response.data)
+        return [item['title'] for item in response.data['results']]
+
+    def test_search_looks_in_title_and_description(self):
+        self.make_item(title='Desk Lamp', description='Bright light')
+        self.make_item(title='Chair', description='Goes with a desk')
+        self.make_item(title='Kettle')
+        self.assertCountEqual(self.titles(search='DESK'), ['Desk Lamp', 'Chair'])
+        self.assertEqual(self.titles(search='bright desk'), ['Desk Lamp'])
+        self.assertEqual(self.titles(search='100%'), [])
+        self.assertEqual(len(self.titles(search='  ')), 3)
+
+    def test_filters_work_alone_and_together(self):
+        books = Category.objects.get(name='Books')
+        self.make_item(title='Novel', category=books, location='Patan, Lalitpur', price='200')
+        self.make_item(title='Atlas', category=books, condition='new', price='900')
+        self.make_item(title='Cups', listing_type='donate', price=None)
+        self.assertCountEqual(self.titles(category=books.id), ['Novel', 'Atlas'])
+        self.assertEqual(self.titles(condition='new'), ['Atlas'])
+        self.assertEqual(self.titles(listing_type='donate'), ['Cups'])
+        self.assertEqual(self.titles(location='patan'), ['Novel'])
+        self.assertEqual(self.titles(min_price=200, max_price=899.99), ['Novel'])
+        self.assertEqual(self.titles(category=books.id, min_price=500), ['Atlas'])
+        self.assertEqual(self.titles(category=books.id, listing_type='donate'), [])
+
+    def test_sorting_puts_items_without_price_last(self):
+        self.make_item(title='Mid', price='50')
+        self.make_item(title='Free', listing_type='donate', price=None)
+        self.make_item(title='Low', price='9')
+        self.make_item(title='High', price='100')
+        self.assertEqual(self.titles(), ['High', 'Low', 'Free', 'Mid'])
+        self.assertEqual(self.titles(sort='price_low'), ['Low', 'Mid', 'High', 'Free'])
+        self.assertEqual(self.titles(sort='price_high'), ['High', 'Mid', 'Low', 'Free'])
+
+    def test_pages_show_every_item_once(self):
+        for number in range(45):
+            self.make_item(title=f'Item {number}')
+        self.make_item(title='Finished', status='completed')
+        first = self.client.get(self.items_url, {'sort': 'price_low'}).data
+        self.assertEqual(first['count'], 45)
+        self.assertIn('page=2', first['next'])
+        pages = [self.titles(sort='price_low', page=page) for page in (1, 2, 3)]
+        self.assertEqual([len(page) for page in pages], [20, 20, 5])
+        self.assertEqual(len(set(sum(pages, []))), 45)
+        self.assertEqual(self.client.get(self.items_url, {'page': 4}).status_code, 404)
+
+    def test_wrong_values_are_rejected(self):
+        for params in (
+            {'listing_type': 'rent'}, {'condition': 'broken'}, {'category': 99999},
+            {'category': 'abc'}, {'min_price': 'cheap'}, {'max_price': -1},
+            {'min_price': 10, 'max_price': 5}, {'sort': 'owner'}, {'search': 'a' * 101},
+            {'search': 'a\x00b'},
+        ):
+            with self.subTest(params):
+                response = self.client.get(self.items_url, params)
+                self.assertEqual(response.status_code, 400)
 
 
 class ItemImageTests(ItemTestCase):
