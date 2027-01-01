@@ -42,6 +42,40 @@ class Item(models.Model):
         return self.title
 
 
+class ItemRequest(models.Model):
+    """Someone asking the owner for an item."""
+
+    STATUSES = [('pending', 'Pending'), ('accepted', 'Accepted'),
+                ('rejected', 'Rejected'), ('cancelled', 'Cancelled'),
+                ('completed', 'Completed')]
+    OPEN_STATUSES = ['pending', 'accepted']
+
+    item = models.ForeignKey(Item, on_delete=models.CASCADE, related_name='requests')
+    requester = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE,
+                                  related_name='item_requests')
+    message = models.CharField(max_length=500, blank=True, default='')
+    status = models.CharField(max_length=10, choices=STATUSES, default='pending')
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ['-created_at', '-id']
+        constraints = [
+            models.UniqueConstraint(
+                fields=['item', 'requester'],
+                condition=models.Q(status__in=['pending', 'accepted']),
+                name='one_open_request_per_person',
+            ),
+            models.UniqueConstraint(
+                fields=['item'],
+                condition=models.Q(status='accepted'),
+                name='one_accepted_request_per_item',
+            ),
+        ]
+
+    def __str__(self):
+        return f'Request {self.pk} for item {self.item_id} ({self.status})'
+
+
 def item_image_path(instance, filename):
     """Random names stop uploads overwriting each other or leaking file names."""
     return f'items/{uuid.uuid4().hex}.jpg'

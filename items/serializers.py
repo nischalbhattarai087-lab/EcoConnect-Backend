@@ -1,7 +1,8 @@
+from drf_spectacular.utils import extend_schema_serializer
 from rest_framework import serializers
 
 from .images import MAX_IMAGE_BYTES, MAX_IMAGES_PER_ITEM
-from .models import Category, Item, ItemImage
+from .models import Category, Item, ItemImage, ItemRequest
 
 
 class CategorySerializer(serializers.ModelSerializer):
@@ -32,6 +33,11 @@ class ItemImageUploadSerializer(serializers.Serializer):
         return images
 
 
+def public_name(user) -> str:
+    # The username is the person's email address, so it must not be shown.
+    return user.first_name or 'EcoConnect user'
+
+
 class ItemSerializer(serializers.ModelSerializer):
     category = serializers.PrimaryKeyRelatedField(queryset=Category.objects.all())
     category_name = serializers.SerializerMethodField()
@@ -52,8 +58,7 @@ class ItemSerializer(serializers.ModelSerializer):
         return obj.category.name if obj.category else None
 
     def get_owner_name(self, obj) -> str:
-        # The username is the owner's email address, so it must not be shown.
-        return obj.owner.first_name or 'EcoConnect user'
+        return public_name(obj.owner)
 
     def validate_price(self, value):
         if value is not None and value < 0:
@@ -79,3 +84,34 @@ class ItemSerializer(serializers.ModelSerializer):
                     {'price': 'Enter a price above 0 for an item you are selling.'}
                 )
         return attrs
+
+
+# The API docs already use the name ItemRequest for the body of an item.
+@extend_schema_serializer(component_name='RequestForItem')
+class ItemRequestSerializer(serializers.ModelSerializer):
+    item = ItemSerializer(read_only=True)
+    requester_name = serializers.SerializerMethodField()
+
+    class Meta:
+        model = ItemRequest
+        fields = ['id', 'item', 'requester', 'requester_name', 'message', 'status', 'created_at']
+        read_only_fields = fields
+
+    def get_requester_name(self, obj) -> str:
+        return public_name(obj.requester)
+
+
+class ItemRequestCreateSerializer(serializers.Serializer):
+    item = serializers.PrimaryKeyRelatedField(queryset=Item.objects.all())
+    message = serializers.CharField(
+        required=False, allow_blank=True, default='', max_length=500,
+    )
+
+
+class ItemRequestFilterSerializer(serializers.Serializer):
+    """Checks the query parameters of the request lists."""
+
+    item = serializers.IntegerField(
+        required=False, min_value=1, max_value=2**63 - 1,
+        help_text='Show only the requests for this item.',
+    )
