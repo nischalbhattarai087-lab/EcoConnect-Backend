@@ -7,6 +7,7 @@ an item can never be promised twice.
 from datetime import timedelta
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from rest_framework.exceptions import PermissionDenied, ValidationError
 
@@ -26,6 +27,18 @@ LENT_OUT_MESSAGE = 'This item is lent out. Mark it as returned first.'
 
 def _refuse(message):
     raise ValidationError({'detail': message})
+
+
+def requests_of(user):
+    """Only the two people involved can see that a request exists."""
+    return (
+        ItemRequest.objects.filter(Q(requester=user) | Q(item__owner=user))
+        .select_related(
+            'requester', 'item__owner', 'item__category',
+            'offered_item__owner', 'offered_item__category',
+        )
+        .prefetch_related('item__images', 'offered_item__images')
+    )
 
 
 def lock_item(item_id):

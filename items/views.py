@@ -1,5 +1,4 @@
 from django.db import transaction
-from django.db.models import Q
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -26,6 +25,7 @@ from .request_rules import (
     hand_over_item,
     lock_item,
     reject_request,
+    requests_of,
     return_item,
 )
 from .serializers import (
@@ -143,16 +143,7 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     lookup_value_regex = r'\d+'
 
     def get_queryset(self):
-        # Only the two people involved can see that a request exists.
-        user = self.request.user
-        return (
-            ItemRequest.objects.filter(Q(requester=user) | Q(item__owner=user))
-            .select_related(
-                'requester', 'item__owner', 'item__category',
-                'offered_item__owner', 'offered_item__category',
-            )
-            .prefetch_related('item__images', 'offered_item__images')
-        )
+        return requests_of(self.request.user)
 
     @extend_schema(
         summary='Ask the owner for an item',
