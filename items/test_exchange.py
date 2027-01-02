@@ -41,17 +41,17 @@ class ExchangeTests(ItemTestCase):
         self.assertEqual(response.data['offered_item']['title'], 'Offered bag')
         self.assertItems('available')
         pk = response.data['id']
-        self.assertEqual(self.act(pk, 'exchanged').status_code, 400)
+        self.assertEqual(self.scan(pk).status_code, 400)
 
         self.assertEqual(self.act(pk, 'accept').status_code, 200)
         self.assertItems('reserved')
-        self.assertEqual(self.act(pk, 'exchanged', self.other).status_code, 403)
+        self.assertEqual(self.scan(pk, self.other).status_code, 403)
 
-        response = self.act(pk, 'exchanged')
+        response = self.scan(pk)
         self.assertEqual(response.data['status'], 'completed')
         self.assertEqual(response.data['offered_item']['status'], 'completed')
         self.assertItems('completed')
-        self.assertEqual(self.act(pk, 'exchanged').status_code, 400)
+        self.assertEqual(self.scan(pk).status_code, 400)
 
     def test_offer_is_checked(self):
         not_mine = self.make_item()
@@ -121,12 +121,6 @@ class ExchangeTests(ItemTestCase):
         # One that was accepted before offers existed can still be finished.
         ItemRequest.objects.filter(pk=old.pk).update(status='accepted')
         Item.objects.filter(pk=self.item.pk).update(status='reserved')
-        self.assertEqual(self.act(old.pk, 'exchanged').status_code, 200)
+        self.assertEqual(self.scan(old.pk).status_code, 200)
         self.item.refresh_from_db()
         self.assertEqual(self.item.status, 'completed')
-
-    def test_only_exchange_items_can_be_exchanged(self):
-        sale = self.make_item()
-        pk = self.ask(item=sale.id, offered_item=None).data['id']
-        self.act(pk, 'accept')
-        self.assertEqual(self.act(pk, 'exchanged').status_code, 400)

@@ -1,4 +1,5 @@
 from django.db import transaction
+from django.db.models import Q
 from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, extend_schema_view
@@ -10,6 +11,7 @@ from rest_framework.permissions import IsAuthenticated, IsAuthenticatedOrReadOnl
 from rest_framework.response import Response
 
 from .filters import ItemFilterSerializer, ItemPagination, filter_items
+from .handover import CODE_LIFETIME, confirm_handover, create_handover_code
 from .images import MAX_IMAGES_PER_ITEM, clean_photo
 from .models import Category, Item, ItemImage, ItemRequest
 from .permissions import IsOwnerOrReadOnly
@@ -20,9 +22,6 @@ from .request_rules import (
     check_item_status_change,
     check_listing_type_change,
     create_request,
-    donate_item,
-    exchange_items,
-    hand_over_item,
     lock_item,
     reject_request,
     requests_of,
@@ -30,6 +29,8 @@ from .request_rules import (
 )
 from .serializers import (
     CategorySerializer,
+    HandoverCodeSerializer,
+    HandoverSerializer,
     ItemImageSerializer,
     ItemImageUploadSerializer,
     ItemRequestCreateSerializer,
@@ -63,12 +64,18 @@ class ItemViewSet(viewsets.ModelViewSet):
 
     def get_queryset(self):
         queryset = super().get_queryset()
+        # Hidden items and items of blocked people are there for the owner only.
+        visible = Q(is_hidden=False, owner__is_active=True)
+        if self.request.user.is_authenticated:
+            visible |= Q(owner=self.request.user)
         if self.action == 'list':
             # Finished items stay in My Listings but leave the public feed.
             return filter_items(
-                queryset.exclude(status='completed'), self.request.query_params
+                queryset.filter(is_hidden=False, owner__is_active=True)
+                .exclude(status='completed'),
+                self.request.query_params,
             )
-        return queryset
+        return queryset.filter(visible)
 
     def perform_create(self, serializer):
         serializer.save(owner=self.request.user)
@@ -207,25 +214,33 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     def cancel(self, request, pk=None):
         return self._answer(cancel_request(request.user, self.get_object().pk))
 
-    @extend_schema(summary='Mark a borrowed item as handed over', request=None)
+    @extend_schema(
+        summary='Get a new QR code to show at the meetup',
+        description='Only for the person who asked for the item. Earlier codes stop working.',
+        request=None, responses=HandoverCodeSerializer,
+    )
+    @action(detail=True, methods=['post'])
+    def qr(self, request, pk=None):
+        code = create_handover_code(request.user, self.get_object().pk)
+        return Response({'code': code, 'expires_in': int(CODE_LIFETIME.total_seconds())})
+
+    @extend_schema(
+        summary='Confirm the handover with the scanned QR code',
+        request=HandoverSerializer, responses=ItemRequestSerializer,
+    )
     @action(detail=True, methods=['post'])
     def handover(self, request, pk=None):
-        return self._answer(hand_over_item(request.user, self.get_object().pk))
+        item_request = self.get_object()
+        data = HandoverSerializer(data=request.data)
+        data.is_valid(raise_exception=True)
+        return self._answer(
+            confirm_handover(request.user, item_request.pk, data.validated_data['code'])
+        )
 
     @extend_schema(summary='Mark a borrowed item as returned', request=None)
     @action(detail=True, methods=['post'])
     def returned(self, request, pk=None):
         return self._answer(return_item(request.user, self.get_object().pk))
-
-    @extend_schema(summary='Mark two items as exchanged', request=None)
-    @action(detail=True, methods=['post'])
-    def exchanged(self, request, pk=None):
-        return self._answer(exchange_items(request.user, self.get_object().pk))
-
-    @extend_schema(summary='Mark a donated item as given away', request=None)
-    @action(detail=True, methods=['post'])
-    def donated(self, request, pk=None):
-        return self._answer(donate_item(request.user, self.get_object().pk))
 
     def _list(self, queryset):
         params = ItemRequestFilterSerializer(data=self.request.query_params)

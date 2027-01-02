@@ -50,9 +50,9 @@ class ItemSerializer(serializers.ModelSerializer):
         fields = [
             'id', 'owner', 'owner_name', 'category', 'category_name', 'title',
             'description', 'price', 'listing_type', 'condition', 'location',
-            'status', 'images', 'created_at',
+            'status', 'is_hidden', 'images', 'created_at',
         ]
-        read_only_fields = ['owner']
+        read_only_fields = ['owner', 'is_hidden']
 
     def get_category_name(self, obj) -> str | None:
         return obj.category.name if obj.category else None
@@ -130,6 +130,15 @@ class ItemRequestCreateSerializer(serializers.Serializer):
         required=False, allow_null=True, default=None,
         help_text='Needed to borrow an item, not allowed otherwise.',
     )
+
+
+class HandoverCodeSerializer(serializers.Serializer):
+    code = serializers.CharField()
+    expires_in = serializers.IntegerField(help_text='Seconds until the code stops working.')
+
+
+class HandoverSerializer(serializers.Serializer):
+    code = serializers.CharField(max_length=20)
 
 
 class ItemRequestFilterSerializer(serializers.Serializer):

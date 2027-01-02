@@ -38,6 +38,8 @@ class Item(models.Model):
     condition = models.CharField(max_length=10, choices=CONDITIONS, blank=True, default='')
     location = models.CharField(max_length=100, blank=True, default='')
     status = models.CharField(max_length=10, choices=STATUSES, default='available')
+    # Set by an admin. Only the owner can still see a hidden item.
+    is_hidden = models.BooleanField('hidden by an admin', default=False)
     created_at = models.DateTimeField(auto_now_add=True)
 
     def __str__(self):
@@ -115,6 +117,27 @@ class ItemRequest(models.Model):
 
     def __str__(self):
         return f'Request {self.pk} for item {self.item_id} ({self.status})'
+
+
+class HandoverQR(models.Model):
+    """The code the requester shows at the meetup and the owner scans.
+
+    Only a hash is kept, so nobody can read a working code in the database.
+    """
+
+    item_request = models.OneToOneField(ItemRequest, on_delete=models.CASCADE,
+                                        related_name='handover_qr')
+    code_hash = models.CharField(max_length=64)
+    created_at = models.DateTimeField(default=timezone.now)
+    expires_at = models.DateTimeField()
+    used_at = models.DateTimeField(blank=True, null=True)
+
+    class Meta:
+        db_table = 'handover_qr'
+        verbose_name = 'handover QR code'
+
+    def __str__(self):
+        return f'QR code of request {self.item_request_id}'
 
 
 def item_image_path(instance, filename):

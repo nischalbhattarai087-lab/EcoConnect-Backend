@@ -125,12 +125,13 @@ class ItemRequestTests(ItemTestCase):
                 self.assertEqual(self.post(user, f'{pk}/{action}/').status_code, 200)
                 self.assertState('available', **{f'r{pk}': result})
 
-    def test_completing_the_item_completes_the_request(self):
+    def test_only_the_handover_finishes_an_accepted_sale(self):
         chosen = self.ask(self.other)
         self.post(self.user, f'{chosen}/accept/')
-        self.assertEqual(self.set_item_status('available').status_code, 400)
+        for status in ('available', 'completed'):
+            self.assertEqual(self.set_item_status(status).status_code, 400)
         self.assertState('reserved', **{f'r{chosen}': 'accepted'})
-        self.assertEqual(self.set_item_status('completed').status_code, 200)
+        self.assertEqual(self.scan(chosen).status_code, 200)
         self.assertState('completed', **{f'r{chosen}': 'completed'})
         self.assertEqual(self.post(self.other, f'{chosen}/cancel/').status_code, 400)
 

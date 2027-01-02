@@ -33,7 +33,7 @@ class BorrowTests(ItemTestCase):
     def lend(self):
         pk = self.ask().data['id']
         self.assertEqual(self.act(pk, 'accept').status_code, 200)
-        self.assertEqual(self.act(pk, 'handover').status_code, 200)
+        self.assertEqual(self.scan(pk).status_code, 200)
         return pk
 
     def assertItemStatus(self, status):
@@ -48,7 +48,7 @@ class BorrowTests(ItemTestCase):
         pk = response.data['id']
 
         self.act(pk, 'accept')
-        response = self.act(pk, 'handover')
+        response = self.scan(pk)
         self.assertEqual(response.data['status'], 'accepted')
         self.assertIsNotNone(response.data['handed_over_at'])
         self.assertFalse(response.data['is_late'])
@@ -73,22 +73,20 @@ class BorrowTests(ItemTestCase):
         self.assertEqual(ItemRequest.objects.count(), 0)
         self.assertEqual(self.ask(start=0, back=0).status_code, 201)
 
-    def test_other_types_have_no_dates_or_handover(self):
+    def test_other_types_have_no_dates(self):
         self.item = self.make_item()
         self.assertEqual(self.ask().status_code, 400)
         response = self.ask(start_date=None, return_date=None)
         self.assertEqual(response.status_code, 201)
-        self.act(response.data['id'], 'accept')
-        self.assertEqual(self.act(response.data['id'], 'handover').status_code, 400)
 
     def test_steps_must_be_in_order_and_by_the_owner(self):
         pk = self.ask().data['id']
-        self.assertEqual(self.act(pk, 'handover').status_code, 400)
+        self.assertEqual(self.scan(pk).status_code, 400)
         self.act(pk, 'accept')
         self.assertEqual(self.act(pk, 'returned').status_code, 400)
-        self.assertEqual(self.act(pk, 'handover', self.other).status_code, 403)
-        self.act(pk, 'handover')
-        self.assertEqual(self.act(pk, 'handover').status_code, 400)
+        self.assertEqual(self.scan(pk, self.other).status_code, 403)
+        self.scan(pk)
+        self.assertEqual(self.scan(pk).status_code, 400)
         self.assertEqual(self.act(pk, 'returned', self.other).status_code, 403)
 
     def test_late_only_while_lent_out(self):

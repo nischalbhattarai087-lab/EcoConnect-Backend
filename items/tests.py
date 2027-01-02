@@ -55,6 +55,20 @@ class ItemTestCase(APITestCase):
             'condition': 'good', **changes,
         })
 
+    def get_code(self, pk, user=None):
+        """The requester opens the QR code."""
+        self.client.force_authenticate(user or self.other)
+        return self.client.post(f'/api/requests/{pk}/qr/')
+
+    def scan(self, pk, user=None, code=None):
+        """The requester shows the QR code and the owner scans it."""
+        if code is None:
+            code = self.get_code(pk).data.get('code', 'NO-CODE')
+        self.client.force_authenticate(user or self.user)
+        return self.client.post(
+            f'/api/requests/{pk}/handover/', {'code': code}, format='json'
+        )
+
 
 class ItemApiTests(ItemTestCase):
     def test_create_item_logged_in(self):

@@ -43,28 +43,23 @@ class DonateAndHistoryTests(ItemTestCase):
     def donate(self):
         pk = self.ask()
         self.act(pk, 'accept')
-        self.assertEqual(self.act(pk, 'donated').status_code, 200)
+        self.assertEqual(self.scan(pk).status_code, 200)
         return pk
 
     def test_donate_from_request_to_given_away(self):
         pk = self.ask()
-        self.assertEqual(self.act(pk, 'donated').status_code, 400)
+        self.assertEqual(self.scan(pk).status_code, 400)
         self.act(pk, 'accept')
-        self.assertEqual(self.act(pk, 'donated', self.other).status_code, 403)
+        self.assertEqual(self.scan(pk, self.other).status_code, 403)
 
-        response = self.act(pk, 'donated')
+        response = self.scan(pk)
         self.assertEqual(response.status_code, 200)
         self.assertEqual(response.data['status'], 'completed')
         self.assertEqual(response.data['item']['status'], 'completed')
         self.assertIsNotNone(response.data['completed_at'])
-        for action in ('donated', 'reject'):
-            self.assertEqual(self.act(pk, action).status_code, 400)
+        self.assertEqual(self.scan(pk).status_code, 400)
+        self.assertEqual(self.act(pk, 'reject').status_code, 400)
         self.assertEqual(self.act(pk, 'cancel', self.other).status_code, 400)
-
-    def test_only_donations_can_be_donated(self):
-        pk = self.ask(self.make_item())
-        self.act(pk, 'accept')
-        self.assertEqual(self.act(pk, 'donated').status_code, 400)
 
     def test_history_shows_finished_deals_to_both_people_only(self):
         self.assertEqual(self.client.get(f'{self.url}history/').status_code, 401)
@@ -78,7 +73,7 @@ class DonateAndHistoryTests(ItemTestCase):
         self.act(rejected, 'reject')
         self.assertEqual(self.history(self.user), [])
 
-        self.act(pk, 'donated')
+        self.scan(pk)
         for user, is_owner in ((self.user, True), (self.other, False)):
             [deal] = self.history(user)
             self.assertEqual((deal['id'], deal['is_owner']), (pk, is_owner))
@@ -94,20 +89,18 @@ class DonateAndHistoryTests(ItemTestCase):
         later = today + timedelta(days=3)
         # Asked for in another order than they are finished in.
         asked = [
-            (self.ask(sale), sale, None),
-            (self.ask(), None, ['donated']),
-            (self.ask(swap, offered_item=bag.id), None, ['exchanged']),
-            (self.ask(borrow, start_date=later, return_date=later), None,
-             ['handover', 'returned']),
+            self.ask(sale),
+            self.ask(),
+            self.ask(swap, offered_item=bag.id),
+            self.ask(borrow, start_date=later, return_date=later),
         ]
-        for pk, item, actions in reversed(asked):
+        for pk in reversed(asked):
             self.assertEqual(self.act(pk, 'accept').status_code, 200)
-            if item:
-                self.assertEqual(self.edit(item, status='completed').status_code, 200)
-            for action in actions or []:
-                self.assertEqual(self.act(pk, action).status_code, 200)
+            self.assertEqual(self.scan(pk).status_code, 200)
+            if pk == asked[-1]:
+                self.assertEqual(self.act(pk, 'returned').status_code, 200)
         deals = self.history(self.user)
-        self.assertEqual([deal['id'] for deal in deals], [pk for pk, _, _ in asked])
+        self.assertEqual([deal['id'] for deal in deals], asked)
         self.assertEqual([deal['listing_type'] for deal in deals],
                          ['sell', 'donate', 'exchange', 'borrow'])
         self.assertTrue(all(deal['completed_at'] for deal in deals))
@@ -124,7 +117,7 @@ class DonateAndHistoryTests(ItemTestCase):
         bag = self.make_item(owner=self.other)
         pk = self.ask(swap, offered_item=bag.id)
         self.act(pk, 'accept')
-        self.act(pk, 'exchanged')
+        self.scan(pk)
         for item in (self.item, swap, bag):
             self.assertEqual(self.delete(item).status_code, 400)
         self.assertEqual(Item.objects.count(), 3)

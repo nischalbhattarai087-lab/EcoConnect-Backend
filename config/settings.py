@@ -50,6 +50,7 @@ INSTALLED_APPS = [
     'items',
     'chat',
     'reviews',
+    'reports',
     'user',
 ]
     

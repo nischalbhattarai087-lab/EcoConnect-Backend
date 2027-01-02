@@ -13,7 +13,10 @@ from rest_framework.exceptions import PermissionDenied, ValidationError
 
 from .models import Item, ItemRequest, today_in_nepal
 
-ACCEPTED_MESSAGE = 'You accepted a request for this item. Reject that request first.'
+ACCEPTED_MESSAGE = (
+    'You accepted a request for this item. '
+    'Scan the QR code to finish the deal, or reject the request first.'
+)
 EXCHANGE_MESSAGE = (
     'This item is part of an accepted exchange. '
     'Finish or cancel the exchange in Requests first.'
@@ -25,7 +28,7 @@ HISTORY_MESSAGE = (
 LENT_OUT_MESSAGE = 'This item is lent out. Mark it as returned first.'
 
 
-def _refuse(message):
+def refuse(message):
     raise ValidationError({'detail': message})
 
 
@@ -58,13 +61,13 @@ def create_request(user, item_id, message, start_date=None, return_date=None,
     items = _lock_items(item_id, offered_item_id)
     item, offered_item = items.get(item_id), items.get(offered_item_id)
     if item is None:
-        _refuse('This item no longer exists.')
+        refuse('This item no longer exists.')
     if item.owner_id == user.id:
-        _refuse('You cannot request your own item.')
+        refuse('You cannot request your own item.')
     if item.requests.filter(requester=user, status__in=ItemRequest.OPEN_STATUSES).exists():
-        _refuse('You have already requested this item.')
-    if item.status != 'available':
-        _refuse('This item is not available any more.')
+        refuse('You have already requested this item.')
+    if item.status != 'available' or item.is_hidden or not item.owner.is_active:
+        refuse('This item is not available any more.')
     _check_dates(item, start_date, return_date)
     _check_offer(user, item, offered_item)
     return ItemRequest.objects.create(
@@ -76,52 +79,56 @@ def create_request(user, item_id, message, start_date=None, return_date=None,
 def _check_offer(user, item, offered_item):
     if item.listing_type != 'exchange':
         if offered_item:
-            _refuse('Only items to exchange need an item in return.')
+            refuse('Only items to exchange need an item in return.')
         return
     if offered_item is None:
-        _refuse('Choose one of your items to offer.')
+        refuse('Choose one of your items to offer.')
     if offered_item.owner_id != user.id:
-        _refuse('You can only offer your own items.')
-    if offered_item.status != 'available':
-        _refuse('The item you offer is not available any more.')
+        refuse('You can only offer your own items.')
+    if offered_item.status != 'available' or offered_item.is_hidden:
+        refuse('The item you offer is not available any more.')
 
 
 def _check_dates(item, start_date, return_date):
     if item.listing_type != 'borrow':
         if start_date or return_date:
-            _refuse('Only items to borrow have dates.')
+            refuse('Only items to borrow have dates.')
         return
     if not start_date or not return_date:
-        _refuse('Choose a start date and a return date.')
+        refuse('Choose a start date and a return date.')
     today = today_in_nepal()
     if start_date < today:
-        _refuse('The start date cannot be in the past.')
+        refuse('The start date cannot be in the past.')
     if return_date < start_date:
-        _refuse('The return date cannot be before the start date.')
+        refuse('The return date cannot be before the start date.')
     if return_date > today + timedelta(days=365):
-        _refuse('Choose a return date within one year.')
+        refuse('Choose a return date within one year.')
 
 
 @transaction.atomic
 def accept_request(user, request_id):
     """Reserve the item for this person and turn down everyone else."""
-    item, item_request = _lock_request(request_id)
+    item, item_request = lock_request(request_id)
     if item.owner_id != user.id:
         raise PermissionDenied('Only the owner of the item can accept a request.')
     if item_request.status != 'pending':
-        _refuse('This request is not waiting for an answer any more.')
+        refuse('This request is not waiting for an answer any more.')
     if item.status == 'completed':
-        _refuse('This item is already completed.')
+        refuse('This item is already completed.')
+    if item.is_hidden:
+        refuse('An admin has hidden this item.')
+    if not item_request.requester.is_active:
+        refuse('This person cannot use EcoConnect any more.')
     if item.requests.filter(status='accepted').exists():
-        _refuse('You have already accepted another request for this item.')
+        refuse('You have already accepted another request for this item.')
     if item_request.return_date and item_request.return_date < today_in_nepal():
-        _refuse('The dates of this request have already passed.')
+        refuse('The dates of this request have already passed.')
     offered_item = item_request.offered_item
     if item.listing_type == 'exchange':
         if offered_item is None:
-            _refuse('This request does not offer an item. Ask for a new request.')
+            refuse('This request does not offer an item. Ask for a new request.')
         if offered_item.status != 'available':
-            _refuse('The offered item is not available any more.')
+            refuse('The offered item is not available any more.')
 
     _save_status(item_request, 'accepted')
     items = _items_of(item, item_request)
@@ -134,7 +141,7 @@ def accept_request(user, request_id):
 @transaction.atomic
 def reject_request(user, request_id):
     """The owner says no, also after accepting when the deal falls through."""
-    item, item_request = _lock_request(request_id)
+    item, item_request = lock_request(request_id)
     if item.owner_id != user.id:
         raise PermissionDenied('Only the owner of the item can reject a request.')
     return _close_request(item, item_request, 'rejected')
@@ -143,75 +150,38 @@ def reject_request(user, request_id):
 @transaction.atomic
 def cancel_request(user, request_id):
     """The person who asked changes their mind."""
-    item, item_request = _lock_request(request_id)
+    item, item_request = lock_request(request_id)
     if item_request.requester_id != user.id:
         raise PermissionDenied('Only the person who sent a request can cancel it.')
     return _close_request(item, item_request, 'cancelled')
 
 
-@transaction.atomic
-def hand_over_item(user, request_id):
-    """The owner gave the item to the borrower."""
-    item, item_request = _lock_request(request_id)
-    if item.owner_id != user.id:
-        raise PermissionDenied('Only the owner can mark the item as handed over.')
-    if item.listing_type != 'borrow':
-        _refuse('Only items to borrow are handed over this way.')
-    if item_request.status != 'accepted':
-        _refuse('Accept the request before handing over the item.')
-    if item_request.handed_over_at:
-        _refuse('This item is already handed over.')
-    item_request.handed_over_at = timezone.now()
-    item_request.save(update_fields=['handed_over_at'])
-    return item_request
-
-
-@transaction.atomic
-def return_item(user, request_id):
-    """The owner got the item back, so other people can borrow it again."""
-    item, item_request = _lock_request(request_id)
-    if item.owner_id != user.id:
-        raise PermissionDenied('Only the owner can mark the item as returned.')
-    if not item_request.is_lent_out:
-        _refuse('This item is not lent out.')
-    item_request.returned_at = timezone.now()
-    item_request.save(update_fields=['returned_at'])
-    _complete(item_request)
-    _save_status(item, 'available')
-    return item_request
-
-
-@transaction.atomic
-def exchange_items(user, request_id):
-    """The two people swapped their items, so both are finished."""
-    item, item_request = _lock_request(request_id)
-    if item.owner_id != user.id:
-        raise PermissionDenied('Only the owner can mark the items as exchanged.')
-    if item.listing_type != 'exchange':
-        _refuse('This item is not for exchange.')
-    if item_request.status != 'accepted':
-        _refuse('Accept the request before exchanging the items.')
+def finish_handover(item, item_request):
+    """What the scanned QR code means for each type. Call it with a locked request."""
+    if item_request.listing_type == 'borrow':
+        # The deal is finished later, when the item comes back.
+        item_request.handed_over_at = timezone.now()
+        item_request.save(update_fields=['handed_over_at'])
+        return
     _complete(item_request)
     items = _items_of(item, item_request)
     for each in items:
         _save_status(each, 'completed')
     _close_pending(items)
-    return item_request
 
 
 @transaction.atomic
-def donate_item(user, request_id):
-    """The owner gave the item away for free."""
-    item, item_request = _lock_request(request_id)
+def return_item(user, request_id):
+    """The owner got the item back, so other people can borrow it again."""
+    item, item_request = lock_request(request_id)
     if item.owner_id != user.id:
-        raise PermissionDenied('Only the owner can mark the item as donated.')
-    if item.listing_type != 'donate':
-        _refuse('This item is not a donation.')
-    if item_request.status != 'accepted':
-        _refuse('Accept the request before giving the item away.')
+        raise PermissionDenied('Only the owner can mark the item as returned.')
+    if not item_request.is_lent_out:
+        refuse('This item is not lent out.')
+    item_request.returned_at = timezone.now()
+    item_request.save(update_fields=['returned_at'])
     _complete(item_request)
-    _save_status(item, 'completed')
-    _close_pending([item])
+    _save_status(item, 'available')
     return item_request
 
 
@@ -220,7 +190,7 @@ def check_listing_type_change(item, new_type):
     if new_type != item.listing_type and item.requests.filter(
         status__in=ItemRequest.OPEN_STATUSES
     ).exists():
-        _refuse('Answer the open requests before changing the listing type.')
+        refuse('Answer the open requests before changing the listing type.')
 
 
 def check_item_status_change(item, new_status):
@@ -229,24 +199,34 @@ def check_item_status_change(item, new_status):
         return
     _check_not_in_exchange(item)
     accepted = item.requests.filter(status='accepted').first()
-    # A borrowed item comes back, so only its return completes the request.
-    if accepted and (new_status == 'available' or item.listing_type == 'borrow'):
-        _refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
+    # Only the handover or the return can finish an accepted deal.
+    if accepted:
+        refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
     if new_status == 'completed':
-        if accepted:
-            _complete(accepted)
         _close_pending([item])
+
+
+@transaction.atomic
+def hide_item(item_id):
+    """An admin takes a listing away from everybody except its owner.
+
+    A deal that was already accepted goes on, because two people rely on it.
+    """
+    item = lock_item(item_id)
+    item.is_hidden = True
+    item.save(update_fields=['is_hidden'])
+    _close_pending([item])
 
 
 def check_item_delete(item):
     _check_not_in_exchange(item)
     accepted = item.requests.filter(status='accepted').first()
     if accepted:
-        _refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
+        refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
     # Deleting it would also remove the deal from the other person's history.
     if (item.requests.filter(status='completed').exists()
             or item.offers.filter(status='completed').exists()):
-        _refuse(HISTORY_MESSAGE)
+        refuse(HISTORY_MESSAGE)
     _close_pending([item])
 
 
@@ -255,7 +235,7 @@ def _check_not_in_exchange(item):
         item.listing_type == 'exchange'
         and item.requests.filter(status='accepted').exists()
     ):
-        _refuse(EXCHANGE_MESSAGE)
+        refuse(EXCHANGE_MESSAGE)
 
 
 def _items_of(item, item_request):
@@ -270,7 +250,7 @@ def _close_pending(items):
     pending.filter(offered_item__in=items).update(status='cancelled')
 
 
-def _lock_request(request_id):
+def lock_request(request_id):
     item_ids = ItemRequest.objects.filter(pk=request_id).values_list(
         'item_id', 'offered_item_id'
     ).first() or (None, None)
@@ -279,7 +259,7 @@ def _lock_request(request_id):
     # Read the request only after the lock, so its status is up to date.
     item_request = ItemRequest.objects.filter(pk=request_id).first()
     if item is None or item_request is None:
-        _refuse('This item no longer exists.')
+        refuse('This item no longer exists.')
     if item_request.offered_item_id:
         # The locked copy, so its status is up to date too.
         item_request.offered_item = items[item_request.offered_item_id]
@@ -288,9 +268,9 @@ def _lock_request(request_id):
 
 def _close_request(item, item_request, new_status):
     if item_request.status not in ItemRequest.OPEN_STATUSES:
-        _refuse('This request is already closed.')
+        refuse('This request is already closed.')
     if item_request.is_lent_out:
-        _refuse('This item is already handed over. It must be returned first.')
+        refuse('This item is already handed over. It must be returned first.')
     if item_request.status == 'accepted':
         for each in _items_of(item, item_request):
             if each.status == 'reserved':
