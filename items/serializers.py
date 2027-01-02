@@ -92,19 +92,25 @@ class ItemRequestSerializer(serializers.ModelSerializer):
     item = ItemSerializer(read_only=True)
     offered_item = ItemSerializer(read_only=True, allow_null=True)
     requester_name = serializers.SerializerMethodField()
+    is_owner = serializers.SerializerMethodField(
+        help_text='The logged-in user owns the requested item.',
+    )
 
     class Meta:
         model = ItemRequest
         fields = [
             'id', 'item', 'offered_item', 'requester', 'requester_name',
-            'message', 'status',
+            'is_owner', 'listing_type', 'message', 'status',
             'start_date', 'return_date', 'handed_over_at', 'returned_at',
-            'is_late', 'created_at',
+            'is_late', 'completed_at', 'created_at',
         ]
         read_only_fields = fields
 
     def get_requester_name(self, obj) -> str:
         return public_name(obj.requester)
+
+    def get_is_owner(self, obj) -> bool:
+        return obj.item.owner_id == self.context['request'].user.id
 
 
 class ItemRequestCreateSerializer(serializers.Serializer):

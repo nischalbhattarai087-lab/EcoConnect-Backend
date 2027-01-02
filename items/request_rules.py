@@ -17,6 +17,10 @@ EXCHANGE_MESSAGE = (
     'This item is part of an accepted exchange. '
     'Finish or cancel the exchange in Requests first.'
 )
+HISTORY_MESSAGE = (
+    'This item is part of your history, so it cannot be deleted. '
+    'Mark it as completed to hide it from other people.'
+)
 LENT_OUT_MESSAGE = 'This item is lent out. Mark it as returned first.'
 
 
@@ -51,7 +55,7 @@ def create_request(user, item_id, message, start_date=None, return_date=None,
     _check_dates(item, start_date, return_date)
     _check_offer(user, item, offered_item)
     return ItemRequest.objects.create(
-        item=item, requester=user, message=message,
+        item=item, requester=user, message=message, listing_type=item.listing_type,
         start_date=start_date, return_date=return_date, offered_item=offered_item,
     )
 
@@ -158,8 +162,8 @@ def return_item(user, request_id):
     if not item_request.is_lent_out:
         _refuse('This item is not lent out.')
     item_request.returned_at = timezone.now()
-    item_request.status = 'completed'
-    item_request.save(update_fields=['returned_at', 'status'])
+    item_request.save(update_fields=['returned_at'])
+    _complete(item_request)
     _save_status(item, 'available')
     return item_request
 
@@ -174,11 +178,27 @@ def exchange_items(user, request_id):
         _refuse('This item is not for exchange.')
     if item_request.status != 'accepted':
         _refuse('Accept the request before exchanging the items.')
-    _save_status(item_request, 'completed')
+    _complete(item_request)
     items = _items_of(item, item_request)
     for each in items:
         _save_status(each, 'completed')
     _close_pending(items)
+    return item_request
+
+
+@transaction.atomic
+def donate_item(user, request_id):
+    """The owner gave the item away for free."""
+    item, item_request = _lock_request(request_id)
+    if item.owner_id != user.id:
+        raise PermissionDenied('Only the owner can mark the item as donated.')
+    if item.listing_type != 'donate':
+        _refuse('This item is not a donation.')
+    if item_request.status != 'accepted':
+        _refuse('Accept the request before giving the item away.')
+    _complete(item_request)
+    _save_status(item, 'completed')
+    _close_pending([item])
     return item_request
 
 
@@ -201,7 +221,7 @@ def check_item_status_change(item, new_status):
         _refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
     if new_status == 'completed':
         if accepted:
-            _save_status(accepted, 'completed')
+            _complete(accepted)
         _close_pending([item])
 
 
@@ -210,6 +230,10 @@ def check_item_delete(item):
     accepted = item.requests.filter(status='accepted').first()
     if accepted:
         _refuse(LENT_OUT_MESSAGE if accepted.is_lent_out else ACCEPTED_MESSAGE)
+    # Deleting it would also remove the deal from the other person's history.
+    if (item.requests.filter(status='completed').exists()
+            or item.offers.filter(status='completed').exists()):
+        _refuse(HISTORY_MESSAGE)
     _close_pending([item])
 
 
@@ -260,6 +284,12 @@ def _close_request(item, item_request, new_status):
                 _save_status(each, 'available')
     _save_status(item_request, new_status)
     return item_request
+
+
+def _complete(item_request):
+    item_request.status = 'completed'
+    item_request.completed_at = timezone.now()
+    item_request.save(update_fields=['status', 'completed_at'])
 
 
 def _save_status(instance, status):

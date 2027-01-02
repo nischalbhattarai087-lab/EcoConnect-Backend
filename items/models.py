@@ -60,6 +60,9 @@ class ItemRequest(models.Model):
 
     Only requests to exchange have an offered item, which belongs to the
     requester.
+
+    The listing type is a copy, so the history stays right when the owner lists
+    the item under another type later.
     """
 
     STATUSES = [('pending', 'Pending'), ('accepted', 'Accepted'),
@@ -72,12 +75,15 @@ class ItemRequest(models.Model):
                                   related_name='item_requests')
     offered_item = models.ForeignKey(Item, on_delete=models.SET_NULL, blank=True, null=True,
                                      related_name='offers')
+    listing_type = models.CharField(max_length=10, choices=Item.LISTING_TYPES)
     message = models.CharField(max_length=500, blank=True, default='')
     status = models.CharField(max_length=10, choices=STATUSES, default='pending')
     start_date = models.DateField(blank=True, null=True)
     return_date = models.DateField(blank=True, null=True)
     handed_over_at = models.DateTimeField(blank=True, null=True)
     returned_at = models.DateTimeField(blank=True, null=True)
+    # Empty on requests that were completed before this field existed.
+    completed_at = models.DateTimeField(blank=True, null=True)
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:

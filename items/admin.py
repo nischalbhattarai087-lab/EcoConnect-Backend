@@ -23,10 +23,10 @@ class ItemRequestAdmin(admin.ModelAdmin):
     """Read only: the app keeps the item's status in step, the admin would not."""
 
     list_display = (
-        'item', 'requester', 'offered_item', 'status', 'start_date', 'return_date',
-        'handed_over_at', 'returned_at', 'created_at',
+        'item', 'listing_type', 'requester', 'offered_item', 'status', 'start_date', 'return_date',
+        'handed_over_at', 'returned_at', 'completed_at', 'created_at',
     )
-    list_filter = ('status',)
+    list_filter = ('status', 'listing_type')
     search_fields = ('item__title', 'requester__email')
 
     def has_add_permission(self, request):

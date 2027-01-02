@@ -1,5 +1,6 @@
 from django.db import transaction
 from django.db.models import Q
+from django.db.models.functions import Coalesce
 from django.shortcuts import get_object_or_404
 from drf_spectacular.utils import extend_schema, extend_schema_view
 from rest_framework import status, viewsets
@@ -20,6 +21,7 @@ from .request_rules import (
     check_item_status_change,
     check_listing_type_change,
     create_request,
+    donate_item,
     exchange_items,
     hand_over_item,
     lock_item,
@@ -187,6 +189,18 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     def received(self, request):
         return self._list(self.get_queryset().filter(item__owner=request.user))
 
+    @extend_schema(
+        summary="List the user's finished deals, the latest first",
+        parameters=[ItemRequestFilterSerializer],
+        responses=ItemRequestSerializer(many=True),
+    )
+    @action(detail=False)
+    def history(self, request):
+        return self._list(
+            self.get_queryset().filter(status='completed')
+            .order_by(Coalesce('completed_at', 'created_at').desc(), '-id')
+        )
+
     @extend_schema(summary='Accept a request and reserve the item', request=None)
     @action(detail=True, methods=['post'])
     def accept(self, request, pk=None):
@@ -216,6 +230,11 @@ class ItemRequestViewSet(viewsets.GenericViewSet):
     @action(detail=True, methods=['post'])
     def exchanged(self, request, pk=None):
         return self._answer(exchange_items(request.user, self.get_object().pk))
+
+    @extend_schema(summary='Mark a donated item as given away', request=None)
+    @action(detail=True, methods=['post'])
+    def donated(self, request, pk=None):
+        return self._answer(donate_item(request.user, self.get_object().pk))
 
     def _list(self, queryset):
         params = ItemRequestFilterSerializer(data=self.request.query_params)
