@@ -51,6 +51,7 @@ INSTALLED_APPS = [
     'chat',
     'reviews',
     'reports',
+    'wishlist',
     'user',
 ]
     

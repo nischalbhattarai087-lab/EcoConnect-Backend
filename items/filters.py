@@ -49,14 +49,21 @@ class ItemFilterSerializer(serializers.Serializer):
         return data
 
 
+def contains_words(text) -> Q:
+    """Every word must be in the title or description."""
+    rule = Q()
+    for word in text.split():
+        rule &= Q(title__icontains=word) | Q(description__icontains=word)
+    return rule
+
+
 def filter_items(queryset, params):
     """Apply the query parameters. Bad values raise a 400 error."""
     checked = ItemFilterSerializer(data=params)
     checked.is_valid(raise_exception=True)
     values = checked.validated_data
 
-    for word in values.get('search', '').split():
-        queryset = queryset.filter(Q(title__icontains=word) | Q(description__icontains=word))
+    queryset = queryset.filter(contains_words(values.get('search', '')))
     if values.get('location'):
         queryset = queryset.filter(location__icontains=values['location'])
 
